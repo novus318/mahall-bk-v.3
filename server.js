@@ -10,7 +10,7 @@ connectDB();
 const app = express();
 
 app.use(cors({
-    origin: ['http://localhost:3000', 'https://tmj.org.in', 'https://www.tmj.org.in'],
+    origin: ['http://localhost:3000', 'https://c.vellapmahal.in', 'https://www.vellapmahal.in'],
     credentials: true
 }));
 app.use(express.json({

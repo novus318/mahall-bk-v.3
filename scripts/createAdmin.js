@@ -9,8 +9,8 @@ connectDB();
 
 const createAdmin = async () => {
     try {
-        const username = process.argv[2] || 'admin';
-        const password = process.argv[3] || 'admin@123#';
+        const username = process.argv[2] || 'vkj';
+        const password = process.argv[3] || 'vkj#432';
         const role = process.argv[4] || 'admin';
 
         const userExists = await User.findOne({ username });
