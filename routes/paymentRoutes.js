@@ -2,7 +2,7 @@ import express from 'express';
 import {
     getPaymentCategories, createPaymentCategory, updatePaymentCategory, deletePaymentCategory,
     getPayments, createPayment, updatePayment, getPaymentById, exportPayments,
-    markPaymentAsPaid, deletePayment, downloadPaymentPdf
+    markPaymentAsPaid, revertPaymentToPending, deletePayment, downloadPaymentPdf
 } from '../controllers/paymentController.js';
 import { protect, authorize } from '../middleware/authMiddleware.js';
 
@@ -27,6 +27,7 @@ router.get('/:id', getPaymentById);
 router.post('/', createPayment);
 router.put('/:id', updatePayment);
 router.put('/:id/mark-paid', markPaymentAsPaid);
+router.put('/:id/revert-pending', revertPaymentToPending);
 router.delete('/:id', deletePayment);
 
 export default router;

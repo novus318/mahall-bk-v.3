@@ -219,17 +219,36 @@ export const createPayment = async (req, res) => {
             return res.status(400).json({ status: false, message: 'Total amount must be greater than 0' });
         }
 
-        // 2. Check Account
-        const account = await Account.findById(accountId);
-        if (!account) {
-            return res.status(404).json({ status: false, message: 'Account not found' });
+        // 2. Determine payment status
+        const paymentStatus = isPaid === true ? 'COMPLETED' : 'PENDING';
+
+        // 3. Check Account
+        // A COMPLETED payment is settled from an account.
+        // A PENDING payment is a credit purchase (goods received on credit) - no account is involved yet.
+        let account = null;
+        if (paymentStatus === 'COMPLETED') {
+            if (!accountId) {
+                return res.status(400).json({ status: false, message: 'Account is required for a completed payment' });
+            }
+            account = await Account.findById(accountId);
+            if (!account) {
+                return res.status(404).json({ status: false, message: 'Account not found' });
+            }
+            if (account.balance < totalAmount) {
+                return res.status(400).json({
+                    status: false,
+                    message: `Insufficient account balance (Available: ₹${account.balance}, Required: ₹${totalAmount})`
+                });
+            }
+        } else if (accountId) {
+            account = await Account.findById(accountId);
         }
 
-        // 3. Determine payment status
-        const paymentStatus = isPaid === true ? 'COMPLETED' : 'PENDING';
-        const paidAt = isPaid === true ? new Date() : null;
+        // 4. Voucher date keeps both the date and the time chosen by the user
+        const voucherDate = date ? new Date(date) : new Date();
+        const paidAt = paymentStatus === 'COMPLETED' ? voucherDate : null;
 
-        // 4. Generate Receipt & Update Settings
+        // 5. Generate Receipt & Update Settings
         let settings = await SystemSettings.findOne();
         if (!settings) settings = await SystemSettings.create({});
         if (!settings.paymentSettings) settings.paymentSettings = {};
@@ -276,12 +295,12 @@ export const createPayment = async (req, res) => {
         settings.paymentSettings.receiptCurrentNumber = nextNum;
         await settings.save();
 
-        // 5. Create Payment with status
+        // 6. Create Payment with status
         const payment = await Payment.create({
             receiptNo,
-            date: date || new Date(),
-            paymentDate: date || new Date(),
-            account: accountId,
+            date: voucherDate,
+            paymentDate: voucherDate,
+            account: account ? account._id : null,
             category: categoryId,
             payee,
             payeeContact,
@@ -296,15 +315,8 @@ export const createPayment = async (req, res) => {
             createdBy: req.user._id
         });
 
-        // 6. Only update account balance and create transaction if payment is completed
+        // 7. Only update account balance and create transaction if payment is completed
         if (paymentStatus === 'COMPLETED') {
-            if (account.balance < totalAmount) {
-                return res.status(400).json({
-                    status: false,
-                    message: `Insufficient account balance (Available: ₹${account.balance}, Required: ₹${totalAmount})`
-                });
-            }
-
             const session = await mongoose.startSession();
             try {
                 session.startTransaction();
@@ -318,7 +330,7 @@ export const createPayment = async (req, res) => {
                     type: 'EXPENSE',
                     amount: totalAmount,
                     balanceAfter: account.balance,
-                    date: payment.date,
+                    date: voucherDate,
                     description: `Payment ${receiptNo} to ${payee}`
                 }], { session });
 
@@ -335,7 +347,7 @@ export const createPayment = async (req, res) => {
 
         const statusMessage = paymentStatus === 'COMPLETED' 
             ? 'Payment created and completed successfully' 
-            : 'Payment created successfully (Pending)';
+            : 'Purchase recorded successfully (Pending - On Credit)';
 
         res.status(201).json({ status: true, data: payment, message: statusMessage });
 
@@ -361,21 +373,20 @@ export const updatePayment = async (req, res) => {
         const originalAccountId = payment.account;
         const newTotalAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
 
+        // Keep the exact date AND time supplied by the user
         let newDate = payment.date;
         if (date) {
-            const inputDate = new Date(date);
-            const now = new Date();
-            inputDate.setHours(now.getHours());
-            inputDate.setMinutes(now.getMinutes());
-            inputDate.setSeconds(now.getSeconds());
-            inputDate.setMilliseconds(now.getMilliseconds());
-            newDate = inputDate;
+            newDate = new Date(date);
+            if (isNaN(newDate.getTime())) newDate = payment.date;
         }
 
         if (newTotalAmount <= 0) return res.status(400).json({ status: false, message: 'Total amount must be greater than 0' });
 
         // Handle Account & Financial Changes for COMPLETED payments
         if (payment.status === 'COMPLETED') {
+            if (!accountId) {
+                return res.status(400).json({ status: false, message: 'Account is required for a completed payment' });
+            }
             if (String(originalAccountId) === String(accountId)) {
                 const account = await Account.findById(originalAccountId);
                 const resultingBalance = account.balance + originalAmount - newTotalAmount;
@@ -459,7 +470,8 @@ export const updatePayment = async (req, res) => {
 
         payment.date = newDate;
         payment.paymentDate = newDate;
-        payment.account = accountId;
+        // A pending (credit purchase) voucher does not carry an account unless one is provided
+        payment.account = accountId || (payment.status === 'PENDING' ? payment.account : null);
         payment.category = categoryId;
         payment.payee = payee;
         payment.payeeContact = payeeContact;
@@ -498,7 +510,7 @@ export const markPaymentAsPaid = async (req, res) => {
 
         const account = await Account.findById(accountId || payment.account);
         if (!account) {
-            return res.status(404).json({ status: false, message: 'Account not found' });
+            return res.status(400).json({ status: false, message: 'Select the account that settles this payment' });
         }
 
         const paymentAmount = payment.amount;
@@ -530,7 +542,7 @@ export const markPaymentAsPaid = async (req, res) => {
             }], { session });
 
             payment.status = 'COMPLETED';
-            payment.paidAt = new Date();
+            payment.paidAt = paymentDate;
             payment.account = account._id;
             if (date) {
                 payment.date = paymentDate;
@@ -550,6 +562,62 @@ export const markPaymentAsPaid = async (req, res) => {
             status: true, 
             data: payment, 
             message: 'Payment marked as completed successfully' 
+        });
+
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ status: false, message: error.message });
+    }
+};
+
+// @desc    Revert a completed payment back to a pending credit purchase
+// @route   PUT /api/payments/:id/revert-pending
+export const revertPaymentToPending = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const payment = await Payment.findById(id);
+        if (!payment) return res.status(404).json({ status: false, message: 'Payment not found' });
+
+        if (payment.status === 'PENDING') {
+            return res.status(400).json({ status: false, message: 'Payment is already pending' });
+        }
+
+        if (payment.status === 'DELETED') {
+            return res.status(400).json({ status: false, message: 'Cannot update a deleted payment' });
+        }
+
+        const session = await mongoose.startSession();
+        try {
+            session.startTransaction();
+
+            // Give the amount back to the account it was paid from
+            if (payment.account) {
+                const account = await Account.findById(payment.account);
+                if (account) {
+                    account.balance += payment.amount;
+                    await account.save({ session });
+                }
+                await AccountTransaction.findOneAndDelete({ payment: payment._id }, { session });
+            }
+
+            payment.status = 'PENDING';
+            payment.paidAt = null;
+            payment.account = null;
+            await payment.save({ session });
+
+            await session.commitTransaction();
+        } catch (txnError) {
+            await session.abortTransaction();
+            throw txnError;
+        } finally {
+            session.endSession();
+        }
+
+        res.json({
+            status: true,
+            data: payment,
+            message: 'Payment reverted to pending (on credit)'
         });
 
     } catch (error) {
@@ -628,6 +696,8 @@ export const downloadPaymentPdf = async (req, res) => {
         const CW = PW - MG * 2;
         let y = MG;
 
+        const isCompleted = payment.status === 'COMPLETED';
+
         doc.font('Helvetica-Bold').fontSize(16).fillColor('#000')
             .text('THAYINERI MUSLIM JAMA-AT', MG, y, { width: CW, align: 'center' });
         y += 22;
@@ -640,7 +710,7 @@ export const downloadPaymentPdf = async (req, res) => {
         y += 14;
 
         doc.font('Helvetica-Bold').fontSize(15).fillColor('#000')
-            .text('PAYMENT VOUCHER', MG, y, { width: CW, align: 'center' });
+            .text(isCompleted ? 'PAYMENT VOUCHER' : 'PURCHASE VOUCHER (ON CREDIT)', MG, y, { width: CW, align: 'center' });
         y += 22;
 
         const L = 70;
@@ -650,17 +720,22 @@ export const downloadPaymentPdf = async (req, res) => {
         doc.font('Helvetica').text(payment.receiptNo, MG + L, y);
         y += LH;
 
-        doc.font('Helvetica-Bold').text('Date:', MG, y, { width: L });
-        doc.font('Helvetica').text(new Date(payment.date).toLocaleDateString('en-GB', {
-            day: '2-digit', month: 'short', year: 'numeric'
+        doc.font('Helvetica-Bold').text(isCompleted ? 'Payment Date:' : 'Purchase Date:', MG, y, { width: L });
+        doc.font('Helvetica').text(new Date(payment.date).toLocaleString('en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', hour12: true
         }), MG + L, y);
+        y += LH + 2;
+
+        doc.font('Helvetica-Bold').text('Status:', MG, y, { width: L });
+        doc.font('Helvetica').text(isCompleted ? 'Completed (Paid)' : 'Pending (On Credit)', MG + L, y);
         y += LH + 2;
 
         doc.lineWidth(0.5).moveTo(MG, y).lineTo(PW - MG, y).strokeColor('#ccc').stroke();
         y += 12;
 
         const lw = 60;
-        doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Pay To:', MG, y, { width: lw });
+        doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text(isCompleted ? 'Paid To:' : 'Purchased From:', MG, y, { width: lw });
         doc.font('Helvetica').fontSize(9).text(payment.payee, MG + lw, y);
         y += LH;
 
@@ -669,16 +744,22 @@ export const downloadPaymentPdf = async (req, res) => {
             y += 11;
         }
 
-        doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Paid From:', MG, y, { width: lw });
-        doc.font('Helvetica').fontSize(9).text(payment.account?.name || '-', MG + lw, y);
-        y += LH;
+        if (isCompleted) {
+            doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Paid From:', MG, y, { width: lw });
+            doc.font('Helvetica').fontSize(9).text(payment.account?.name || '-', MG + lw, y);
+            y += LH;
+        } else {
+            doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Settlement:', MG, y, { width: lw });
+            doc.font('Helvetica').fontSize(9).fillColor('#444').text('On Credit - account selected on payment', MG + lw, y);
+            y += LH;
+        }
 
         doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Category:', MG, y, { width: lw });
         doc.font('Helvetica').fontSize(9).text(payment.category?.name || '-', MG + lw, y);
         y += LH;
 
         if (payment.description) {
-            doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text('Description:', MG, y, { width: lw });
+            doc.font('Helvetica-Bold').fontSize(9).fillColor('#000').text(isCompleted ? 'Description:' : 'Notes / Terms:', MG, y, { width: lw });
             doc.font('Helvetica').fontSize(9).fillColor('#444').text(payment.description, MG + lw, y, { width: CW - lw });
             y += LH;
         }
@@ -707,7 +788,7 @@ export const downloadPaymentPdf = async (req, res) => {
 
         doc.lineWidth(0.5).rect(MG, y, CW, 22).fillAndStroke('#f5f5f5', '#000');
         doc.fillColor('#000').font('Helvetica-Bold').fontSize(10);
-        doc.text('TOTAL', tColX[1] + 5, y + 5, { width: tColW[1] });
+        doc.text(isCompleted ? 'TOTAL' : 'AMOUNT PAYABLE', tColX[1] + 5, y + 5, { width: tColW[1] });
         doc.text('Rs. ' + Number(payment.amount).toFixed(2), tColX[2] + 5, y + 5, { width: tColW[2] - 10, align: 'right' });
         y += 30;
 
