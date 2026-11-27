@@ -28,6 +28,11 @@ const collectionDueSchema = new Schema({
     transactions: [{
         date: { type: Date, default: Date.now },
         amount: { type: Number },
+        account: { type: Schema.Types.ObjectId, ref: 'Account' },
+        // Snapshot of the due at the time of this payment (so reprinting an
+        // older partial receipt shows the correct balance)
+        paidAfter: { type: Number },
+        balanceAfter: { type: Number },
         receiptId: { type: Schema.Types.ObjectId, ref: 'CollectionReceipt' },
         notes: String
     }],

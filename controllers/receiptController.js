@@ -497,12 +497,19 @@ export const downloadReceiptPdf = async (req, res) => {
         if (!receipt) return res.status(404).json({ status: false, message: 'Receipt not found' });
 
         // Check if this receipt is linked to a rent due (for partial payment info)
-        const rentDue = await RentDue.findOne({ 'transactions.receipt': receipt._id }).select('amount collectedAmount status monthYear');
+        const rentDue = await RentDue.findOne({ 'transactions.receipt': receipt._id })
+            .select('amount collectedAmount status monthYear transactions');
 
-        const isPartial = rentDue?.status === 'PARTIAL';
-        const title = isPartial ? 'PARTIAL PAYMENT RECEIPT' : 'OFFICIAL RECEIPT';
         const totalDue = rentDue?.amount || 0;
-        const balance = rentDue ? (totalDue - (rentDue.collectedAmount || 0)) : 0;
+        // Use the snapshot stored with this specific payment so reprinting an
+        // older partial receipt does not show the rent due's current balance.
+        const paymentTx = rentDue?.transactions?.find(
+            (t) => String(t.receipt) === String(receipt._id)
+        );
+        const collectedAfter = paymentTx?.collectedAfter ?? rentDue?.collectedAmount ?? 0;
+        const balance = rentDue ? (totalDue - collectedAfter) : 0;
+        const isPartial = balance > 0;
+        const title = isPartial ? 'PARTIAL PAYMENT RECEIPT' : 'OFFICIAL RECEIPT';
 
         const PW = 144;
         const MG = 6;

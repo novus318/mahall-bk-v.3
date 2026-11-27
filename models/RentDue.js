@@ -35,6 +35,9 @@ const rentDueSchema = new Schema({
     transactions: [{
         amount: { type: Number, required: true },
         date: { type: Date, default: Date.now },
+        // Snapshot of the rent due at the time of this payment (for reprints)
+        collectedAfter: { type: Number },
+        balanceAfter: { type: Number },
         notes: String,
         receipt: { type: Schema.Types.ObjectId, ref: 'Receipt' }
     }],

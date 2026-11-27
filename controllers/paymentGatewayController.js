@@ -109,14 +109,17 @@ export const handleWebhook = async (req, res) => {
                             items: [{ description: `Rent for ${rentDue.monthYear}`, amount: payAmount }]
                         });
 
+                        const newCollected = rentDue.collectedAmount + payAmount;
+
                         rentDue.transactions.push({
                             amount: payAmount,
                             date: new Date(),
+                            collectedAfter: newCollected,
+                            balanceAfter: rentDue.amount - newCollected,
                             notes: `Razorpay: ${payment.id}`,
                             receipt: receipt._id
                         });
 
-                        const newCollected = rentDue.collectedAmount + payAmount;
                         rentDue.collectedAmount = newCollected;
                         rentDue.paymentDate = new Date();
                         rentDue.status = newCollected >= rentDue.amount ? 'PAID' : 'PARTIAL';
@@ -258,14 +261,18 @@ export const handleWebhook = async (req, res) => {
                             { $inc: { 'collectionSettings.receiptCurrentNumber': 1 } }
                         );
 
-                        due.paidAmount += payAmount;
+                        const paidAfter = due.paidAmount + payAmount;
+                        due.paidAmount = paidAfter;
                         due.transactions.push({
                             date: new Date(),
                             amount: payAmount,
+                            account: account._id,
+                            paidAfter,
+                            balanceAfter: due.amount - paidAfter,
                             receiptId: receipt._id,
                             notes: `Razorpay: ${payment.id}`
                         });
-                        due.status = due.paidAmount >= due.amount ? 'PAID' : 'PARTIAL';
+                        due.status = paidAfter >= due.amount ? 'PAID' : 'PARTIAL';
                         await due.save();
 
                         const collSession = await mongoose.startSession();

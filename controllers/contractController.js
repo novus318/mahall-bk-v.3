@@ -407,14 +407,17 @@ const payRent = async (req, res) => {
                 }], { session });
             }
 
+            const newCollected = rentDue.collectedAmount + paymentAmount;
+
             rentDue.transactions.push({
                 amount: paymentAmount,
                 date: paymentDate,
+                collectedAfter: newCollected,
+                balanceAfter: rentDue.amount - newCollected,
                 notes: notes,
                 receipt: receipt[0]._id
             });
 
-            const newCollected = rentDue.collectedAmount + paymentAmount;
             rentDue.collectedAmount = newCollected;
             rentDue.paymentDate = paymentDate;
             rentDue.notes = notes;

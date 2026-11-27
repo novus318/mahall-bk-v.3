@@ -184,27 +184,52 @@ const generateSingleDue = async (req, res) => {
 // @route   POST /api/collections/pay
 // @access  Private
 const payDue = async (req, res) => {
-    try {
-        const { dueId, amount, date, accountId, paymentMethod } = req.body;
+    const { dueId, amount, date, accountId, paymentMethod } = req.body;
 
-        const due = await CollectionDue.findById(dueId);
-        if (!due) throw new Error('Due record not found');
+    const payAmount = Number(amount);
+    if (!Number.isFinite(payAmount) || payAmount <= 0) {
+        return res.status(400).json({ status: false, message: 'Payment amount must be greater than zero' });
+    }
+    if (!accountId) {
+        return res.status(400).json({ status: false, message: 'Please select an account for this payment' });
+    }
+
+    let paymentDate = new Date();
+    if (date) {
+        // Accept both "YYYY-MM-DD" (date input) and a full ISO timestamp.
+        const dateOnly = String(date).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        let parsedDate;
+        if (dateOnly) {
+            parsedDate = new Date(
+                Number(dateOnly[1]),
+                Number(dateOnly[2]) - 1,
+                Number(dateOnly[3]),
+                12, 0, 0
+            );
+        } else {
+            parsedDate = new Date(date);
+        }
+        if (Number.isNaN(parsedDate.getTime())) {
+            return res.status(400).json({ status: false, message: 'Invalid payment date' });
+        }
+        // Local noon keeps the stored date on the intended day in any timezone.
+        paymentDate = parsedDate;
+    }
+
+    let session;
+    let receipt;
+    let due;
+
+    try {
+        due = await CollectionDue.findById(dueId);
+        if (!due) {
+            return res.status(404).json({ status: false, message: 'Due record not found' });
+        }
 
         const remaining = due.amount - due.paidAmount;
-        if (amount > remaining) {
-            throw new Error(`Amount exceeds remaining due (${remaining})`);
+        if (payAmount > remaining) {
+            return res.status(400).json({ status: false, message: `Amount exceeds remaining due (${remaining})` });
         }
-
-        // 1. Create Receipt
-        // Get Receipt No settings
-        let settings = await SystemSettings.findOne();
-        if (!settings) {
-            settings = await SystemSettings.create({});
-        }
-
-        const prefix = settings.collectionSettings?.receiptPrefix || 'MC-';
-        const nextNum = settings.collectionSettings?.receiptCurrentNumber || 1;
-        const receiptNo = `${prefix}${new Date().getFullYear()}-${nextNum}`;
 
         // Get Entity Name for 'Payer'
         let payerInfo = { name: "Unknown" };
@@ -234,69 +259,84 @@ const payDue = async (req, res) => {
             }
         }
 
-        const receipt = await CollectionReceipt.create({
-            receiptNo,
-            amount,
-            date: date || new Date(),
-            account: accountId,
-            dueId: dueId,
-            payer: payerInfo,
-            description: `Payment for ${due.period} (${due.frequency})`,
-            mode: paymentMethod || 'CASH'
-        });
+        session = await mongoose.startSession();
+        await session.withTransaction(async () => {
+            // Re-read inside the transaction so two concurrent partial payments
+            // cannot both pass the remaining-amount check.
+            due = await CollectionDue.findById(dueId).session(session);
+            if (!due) throw new Error('Due record not found');
 
-        // 2. Update System Settings No
-        await SystemSettings.updateOne(
-            { _id: settings._id },
-            { $inc: { 'collectionSettings.receiptCurrentNumber': 1 } }
-        );
-
-        // 3. Update Due
-        due.paidAmount += Number(amount);
-        due.transactions.push({
-            date: date || new Date(),
-            amount,
-            receiptId: receipt._id,
-            notes: paymentMethod
-        });
-
-        if (due.paidAmount >= due.amount) {
-            due.status = 'PAID';
-        } else {
-            due.status = 'PARTIAL';
-        }
-        await due.save();
-
-        // 4. Update Account Balance & Create Transaction
-        const account = await Account.findById(accountId);
-        if (account) {
-            const session = await mongoose.startSession();
-            try {
-                session.startTransaction();
-
-                account.balance += Number(amount);
-                await account.save({ session });
-
-                await AccountTransaction.create([{
-                    account: account._id,
-                    type: 'INCOME',
-                    amount: Number(amount),
-                    balanceAfter: account.balance,
-                    date: date || new Date(),
-                    description: `Collection from ${payerInfo.name} - ${due.period} (${due.frequency})`,
-                    collectionReceipt: receipt._id
-                }], { session });
-
-                await session.commitTransaction();
-            } catch (txnError) {
-                await session.abortTransaction();
-                throw txnError;
-            } finally {
-                session.endSession();
+            const remainingNow = due.amount - due.paidAmount;
+            if (payAmount > remainingNow) {
+                throw new Error(`Amount exceeds remaining due (${remainingNow})`);
             }
-        }
 
-        // 5. Send WhatsApp Notification
+            // 1. Generate receipt number atomically
+            let settings = await SystemSettings.findOne().session(session);
+            if (!settings) {
+                const created = await SystemSettings.create([{}], { session });
+                settings = created[0];
+            }
+
+            const prefix = settings.collectionSettings?.receiptPrefix || 'MC-';
+            const nextNum = settings.collectionSettings?.receiptCurrentNumber || 1;
+            const receiptNo = `${prefix}${paymentDate.getFullYear()}-${nextNum}`;
+
+            await SystemSettings.updateOne(
+                { _id: settings._id },
+                { $inc: { 'collectionSettings.receiptCurrentNumber': 1 } },
+                { session }
+            );
+
+            // 2. Credit the selected account atomically
+            const account = await Account.findByIdAndUpdate(
+                accountId,
+                { $inc: { balance: payAmount } },
+                { new: true, session }
+            );
+            if (!account) throw new Error('Selected account not found');
+
+            // 3. Create Receipt
+            const [createdReceipt] = await CollectionReceipt.create([{
+                receiptNo,
+                amount: payAmount,
+                date: paymentDate,
+                account: account._id,
+                dueId: due._id,
+                payer: payerInfo,
+                description: `Payment for ${due.period} (${due.frequency})`,
+                mode: paymentMethod || 'CASH'
+            }], { session });
+            receipt = createdReceipt;
+
+            // 4. Update Due (keep a snapshot of this payment for reprints)
+            const paidAfter = due.paidAmount + payAmount;
+            due.paidAmount = paidAfter;
+            due.status = paidAfter >= due.amount ? 'PAID' : 'PARTIAL';
+            due.transactions.push({
+                date: paymentDate,
+                amount: payAmount,
+                account: account._id,
+                paidAfter,
+                balanceAfter: due.amount - paidAfter,
+                receiptId: receipt._id,
+                notes: paymentMethod
+            });
+            await due.save({ session });
+
+            // 5. Record the account transaction
+            await AccountTransaction.create([{
+                account: account._id,
+                type: 'INCOME',
+                amount: payAmount,
+                balanceAfter: account.balance,
+                date: paymentDate,
+                description: `Collection from ${payerInfo.name} - ${due.period} (${due.frequency})`,
+                collectionReceipt: receipt._id
+            }], { session });
+        });
+
+        // 6. Send WhatsApp Notification
         if (payerPhone) {
             const API_URL = process.env.WHATSAPP_API_URL;
             const TOKEN = process.env.WHATSAPP_TOKEN;
@@ -304,7 +344,7 @@ const payDue = async (req, res) => {
                 let phone = payerPhone.replace(/\D/g, '');
                 if (phone.length === 10) phone = '91' + phone;
 
-                const amountStr = `₹${Number(amount).toLocaleString('en-IN')}`;
+                const amountStr = `₹${payAmount.toLocaleString('en-IN')}`;
 
                 const payload = {
                     messaging_product: 'whatsapp',
@@ -346,7 +386,9 @@ const payDue = async (req, res) => {
 
     } catch (error) {
         console.error(error);
-        res.status(500).json({ status: false, message: error.message });
+        res.status(400).json({ status: false, message: error.message });
+    } finally {
+        if (session) session.endSession();
     }
 };
 
@@ -513,13 +555,19 @@ const downloadCollectionReceiptPdf = async (req, res) => {
         const CW = PW - MG * 2;
         const LH = 10;
 
-        const isPartial = receipt.dueId?.status === 'PARTIAL';
+        const totalDue = receipt.dueId?.amount || 0;
+        // Use the snapshot stored with this specific payment so reprinting an
+        // older partial receipt does not show the due's current balance.
+        const paymentTx = (receipt.dueId?.transactions || []).find(
+            (t) => String(t.receiptId) === String(receipt._id)
+        );
+        const paidAfter = paymentTx?.paidAfter ?? receipt.dueId?.paidAmount ?? 0;
+        const balance = totalDue - paidAfter;
+        const isPartial = balance > 0;
         const title = isPartial ? 'PARTIAL PAYMENT RECEIPT' : 'COLLECTION RECEIPT';
         const desc = receipt.description;
         const period = receipt.dueId?.period ? `Period: ${receipt.dueId.period}` : '';
-        const hasPartial = receipt.dueId && (receipt.dueId.frequency === 'Yearly' || receipt.dueId.status === 'PARTIAL');
-        const totalDue = receipt.dueId?.amount || 0;
-        const balance = totalDue - (receipt.dueId?.paidAmount || 0);
+        const hasPartial = totalDue > 0 && (balance > 0 || (receipt.dueId?.transactions?.length || 0) > 1);
         const payerName = receipt.payer.entityId?.name || receipt.payer.name || 'Unknown';
         const houseId = receipt.payer.entityType === 'House'
             ? receipt.payer.entityId?.customId
@@ -694,14 +742,18 @@ const getCollectionPrintData = async (req, res) => {
             return res.status(404).json({ status: false, message: 'Receipt not found' });
         }
 
-        const isPartial = receipt.dueId?.status === 'PARTIAL';
-        const title = isPartial ? 'PARTIAL PAYMENT RECEIPT' : 'COLLECTION RECEIPT';
         const desc = receipt.description || '';
         const period = receipt.dueId?.period || '';
         const totalDue = receipt.dueId?.amount || 0;
-        const paidAmount = receipt.dueId?.paidAmount || 0;
-        const balance = totalDue - paidAmount;
-        const hasPartial = receipt.dueId && (receipt.dueId.frequency === 'Yearly' || receipt.dueId.status === 'PARTIAL');
+        // Use this payment's snapshot rather than the due's current balance.
+        const paymentTx = (receipt.dueId?.transactions || []).find(
+            (t) => String(t.receiptId) === String(receipt._id)
+        );
+        const paidAfter = paymentTx?.paidAfter ?? receipt.dueId?.paidAmount ?? 0;
+        const balance = totalDue - paidAfter;
+        const isPartial = balance > 0;
+        const title = isPartial ? 'PARTIAL PAYMENT RECEIPT' : 'COLLECTION RECEIPT';
+        const hasPartial = totalDue > 0 && (balance > 0 || (receipt.dueId?.transactions?.length || 0) > 1);
         const payerName = receipt.payer.entityId?.name || receipt.payer.name || 'Unknown';
         const customId = receipt.payer.entityId?.customId || '-';
         const dateStr = new Date(receipt.date).toLocaleDateString('en-GB', {
