@@ -22,7 +22,7 @@
     "mongoose": "^9.0.1",
     "multer": "^2.0.2",
     "node-cron": "^4.2.1",
-    "nodemailer": "^9.0.5",
+    "nodemailer": "^10.6.1",
     "pdfkit": "^0.17.2",
     "razorpay": "^2.9.6"
   },
