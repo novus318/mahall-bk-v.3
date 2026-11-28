@@ -7,8 +7,43 @@ import RentDue from '../models/RentDue.js';
 import Account from '../models/Account.js';
 import AccountTransaction from '../models/AccountTransaction.js';
 import Receipt from '../models/Receipt.js';
+import ReceiptCategory from '../models/ReceiptCategory.js';
+import PaymentCategory from '../models/PaymentCategory.js';
 import SystemSettings from '../models/SystemSettings.js';
+import { generatePaymentReceiptNo } from './paymentController.js';
 import { generateBulkRentInternal } from '../services/contractService.js';
+
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Find a receipt category by name (case-insensitive) or create it on the fly.
+const getOrCreateReceiptCategory = async (name, description) => {
+    const existing = await ReceiptCategory.findOne({
+        name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' }
+    });
+    if (existing) {
+        if (existing.status !== 'ACTIVE') {
+            existing.status = 'ACTIVE';
+            await existing.save();
+        }
+        return existing;
+    }
+    return await ReceiptCategory.create({ name, description });
+};
+
+// Find a payment category by name (case-insensitive) or create it on the fly.
+const getOrCreatePaymentCategory = async (name, description) => {
+    const existing = await PaymentCategory.findOne({
+        name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' }
+    });
+    if (existing) {
+        if (existing.status !== 'ACTIVE') {
+            existing.status = 'ACTIVE';
+            await existing.save();
+        }
+        return existing;
+    }
+    return await PaymentCategory.create({ name, description });
+};
 
 // @desc    Create a new contract
 // @route   POST /api/contracts
@@ -198,6 +233,13 @@ const terminateContract = async (req, res) => {
                 });
             }
 
+            // Refunds are recorded as completed payments, so they must belong to
+            // a payment category. Use (or create) "Security Deposit Refund".
+            const refundCategory = await getOrCreatePaymentCategory(
+                'Security Deposit Refund',
+                'Security deposits returned to tenants'
+            );
+
             // Prepare payment date
             let paymentDate = new Date();
             if (date) {
@@ -211,12 +253,35 @@ const terminateContract = async (req, res) => {
             try {
                 session.startTransaction();
 
+                // Record the refund as a completed payment so it appears in /dashboard/payments
+                const refundReceiptNo = await generatePaymentReceiptNo(session);
+                const refundPayment = await Payment.create([{
+                    contract: contract._id,
+                    receiptNo: refundReceiptNo,
+                    date: paymentDate,
+                    paymentDate,
+                    paidAt: paymentDate,
+                    account: account._id,
+                    category: refundCategory._id,
+                    payee: contract.tenant.name,
+                    payeeContact: contract.tenant.phone,
+                    items: [{ description: 'Security Deposit Refund', amount: refundAmount }],
+                    amount: refundAmount,
+                    totalAmount: refundAmount,
+                    description: `Security Deposit Refund - ${contract.tenant.name}`,
+                    notes: notes || `Security Deposit Refund - ${contract.tenant.name}`,
+                    type: 'REFUND',
+                    status: 'COMPLETED',
+                    createdBy: req.user?._id
+                }], { session });
+
                 account.balance -= refundAmount;
                 await account.save({ session });
 
                 await AccountTransaction.create([{
                     account: account._id,
                     contract: contract._id,
+                    payment: refundPayment[0]._id,
                     type: 'EXPENSE',
                     amount: refundAmount,
                     balanceAfter: account.balance,
@@ -524,6 +589,13 @@ const collectDeposit = async (req, res) => {
             return res.status(404).json({ status: false, message: 'Account not found' });
         }
 
+        // Every deposit receipt must belong to a category. Use (or create)
+        // the "Security Deposit" receipt category.
+        const depositCategory = await getOrCreateReceiptCategory(
+            'Security Deposit',
+            'Security deposits received from tenants'
+        );
+
         // Prepare payment date (use provided date with current time)
         let paymentDate = new Date();
         if (date) {
@@ -552,6 +624,7 @@ const collectDeposit = async (req, res) => {
                 amount: depositAmount,
                 type: 'INCOME',
                 account: account._id,
+                category: depositCategory._id,
                 payer: contract.tenant.name,
                 payerContact: contract.tenant.phone,
                 description: `Security Deposit - ${contract.tenant.name} ${contract.rooms.map(r => r.roomNumber).join(', ')}`,

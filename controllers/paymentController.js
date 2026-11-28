@@ -9,6 +9,61 @@ import { sendPaymentAlert } from './settingsController.js';
 
 // --- Categories ---
 
+// Generate the next payment voucher number and persist the new counter.
+// Shared by manual payments and system-generated payments (e.g. deposit refunds).
+export const generatePaymentReceiptNo = async (session = null) => {
+    const settingsQuery = session ? SystemSettings.findOne().session(session) : SystemSettings.findOne();
+    let settings = await settingsQuery;
+    if (!settings) settings = new SystemSettings({});
+    if (!settings.paymentSettings) settings.paymentSettings = {};
+
+    let { receiptPrefix = 'PA-', receiptCurrentNumber = 1, receiptSequenceLimit = 999 } = settings.paymentSettings;
+    let receiptNo = '';
+    let isUnique = false;
+
+    while (!isUnique) {
+        receiptNo = `${receiptPrefix}${String(receiptCurrentNumber).padStart(3, '0')}`;
+
+        const existingQuery = session ? Payment.findOne({ receiptNo }).session(session) : Payment.findOne({ receiptNo });
+        const existing = await existingQuery;
+        if (!existing) {
+            isUnique = true;
+        } else {
+            if (receiptCurrentNumber >= receiptSequenceLimit) {
+                const prefixBase = receiptPrefix.replace(/-$/, '');
+                const lastChar = prefixBase.slice(-1);
+                const rest = prefixBase.slice(0, -1);
+                let nextChar = String.fromCharCode(lastChar.charCodeAt(0) + 1);
+                if (nextChar > 'Z') nextChar = 'A';
+                receiptPrefix = `${rest}${nextChar}-`;
+                receiptCurrentNumber = 1;
+            } else {
+                receiptCurrentNumber++;
+            }
+        }
+    }
+
+    let nextNum = receiptCurrentNumber + 1;
+    let nextPrefix = receiptPrefix;
+
+    if (nextNum > receiptSequenceLimit) {
+        const prefixBase = receiptPrefix.replace(/-$/, '');
+        const lastChar = prefixBase.slice(-1);
+        const rest = prefixBase.slice(0, -1);
+        let nextChar = String.fromCharCode(lastChar.charCodeAt(0) + 1);
+        if (nextChar > 'Z') nextChar = 'A';
+        nextPrefix = `${rest}${nextChar}-`;
+        nextNum = 1;
+    }
+
+    settings.paymentSettings.receiptPrefix = nextPrefix;
+    settings.paymentSettings.receiptCurrentNumber = nextNum;
+    if (session) await settings.save({ session });
+    else await settings.save();
+
+    return receiptNo;
+};
+
 export const getPaymentCategories = async (req, res) => {
     try {
         const categories = await PaymentCategory.find({ status: 'ACTIVE' });
@@ -249,51 +304,7 @@ export const createPayment = async (req, res) => {
         const paidAt = paymentStatus === 'COMPLETED' ? voucherDate : null;
 
         // 5. Generate Receipt & Update Settings
-        let settings = await SystemSettings.findOne();
-        if (!settings) settings = await SystemSettings.create({});
-        if (!settings.paymentSettings) settings.paymentSettings = {};
-
-        let { receiptPrefix = 'PA-', receiptCurrentNumber = 1, receiptSequenceLimit = 999 } = settings.paymentSettings;
-        let receiptNo = '';
-        let isUnique = false;
-
-        while (!isUnique) {
-            receiptNo = `${receiptPrefix}${String(receiptCurrentNumber).padStart(3, '0')}`;
-
-            const existing = await Payment.findOne({ receiptNo });
-            if (!existing) {
-                isUnique = true;
-            } else {
-                if (receiptCurrentNumber >= receiptSequenceLimit) {
-                    const prefixBase = receiptPrefix.replace(/-$/, '');
-                    let lastChar = prefixBase.slice(-1);
-                    let rest = prefixBase.slice(0, -1);
-                    let nextChar = String.fromCharCode(lastChar.charCodeAt(0) + 1);
-                    if (nextChar > 'Z') nextChar = 'A';
-                    receiptPrefix = `${rest}${nextChar}-`;
-                    receiptCurrentNumber = 1;
-                } else {
-                    receiptCurrentNumber++;
-                }
-            }
-        }
-
-        let nextNum = receiptCurrentNumber + 1;
-        let nextPrefix = receiptPrefix;
-
-        if (nextNum > receiptSequenceLimit) {
-            const prefixBase = receiptPrefix.replace(/-$/, '');
-            let lastChar = prefixBase.slice(-1);
-            let rest = prefixBase.slice(0, -1);
-            let nextChar = String.fromCharCode(lastChar.charCodeAt(0) + 1);
-            if (nextChar > 'Z') nextChar = 'A';
-            nextPrefix = `${rest}${nextChar}-`;
-            nextNum = 1;
-        }
-
-        settings.paymentSettings.receiptPrefix = nextPrefix;
-        settings.paymentSettings.receiptCurrentNumber = nextNum;
-        await settings.save();
+        const receiptNo = await generatePaymentReceiptNo();
 
         // 6. Create Payment with status
         const payment = await Payment.create({
