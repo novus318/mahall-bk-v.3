@@ -173,7 +173,7 @@ export const exportReceipts = async (req, res) => {
         const sheet = workbook.addWorksheet('Receipts');
         sheet.columns = [
             { header: 'Receipt No', key: 'receiptNo', width: 14 },
-            { header: 'Date', key: 'date', width: 14 },
+            { header: 'Date', key: 'date', width: 20 },
             { header: 'Received From', key: 'payer', width: 26 },
             { header: 'Contact', key: 'payerContact', width: 16 },
             { header: 'Category', key: 'category', width: 18 },
@@ -182,7 +182,10 @@ export const exportReceipts = async (req, res) => {
         ];
         receipts.forEach(r => sheet.addRow({
             receiptNo: r.receiptNo,
-            date: new Date(r.date).toLocaleDateString('en-GB'),
+            date: new Date(r.date).toLocaleString('en-GB', {
+                day: '2-digit', month: '2-digit', year: 'numeric',
+                hour: '2-digit', minute: '2-digit', hour12: true
+            }),
             payer: r.payer,
             payerContact: r.payerContact || '',
             category: r.category?.name || '',
@@ -395,19 +398,11 @@ export const updateReceipt = async (req, res) => {
         const newTotalAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
 
         // Robust Date Parsing with Time Preservation
+        // The UI sends a full timestamp (date + current time). If only a
+        // calendar date is supplied, stamp it with the current time.
         let newDate = receipt.date;
         if (date) {
-            // Create date object from input (usually 00:00:00)
-            const inputDate = new Date(date);
-
-            // Use current time for the effective date
-            const now = new Date();
-            inputDate.setHours(now.getHours());
-            inputDate.setMinutes(now.getMinutes());
-            inputDate.setSeconds(now.getSeconds());
-            inputDate.setMilliseconds(now.getMilliseconds());
-
-            newDate = inputDate;
+            newDate = withCurrentTimeIfDateOnly(date);
         }
 
         if (newTotalAmount <= 0) return res.status(400).json({ status: false, message: 'Total amount must be greater than 0' });
@@ -614,8 +609,9 @@ export const downloadReceiptPdf = async (req, res) => {
         hr();
 
         row('Receipt#:', receipt.receiptNo);
-        row('Date:', new Date(receipt.date).toLocaleDateString('en-GB', {
-            day: '2-digit', month: 'short', year: 'numeric'
+        row('Date:', new Date(receipt.date).toLocaleString('en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', hour12: true
         }));
         row('From:', receipt.payer);
         row('Contact:', receipt.payerContact || '-');
@@ -696,8 +692,9 @@ export const getIncomePrintData = async (req, res) => {
             hour: '2-digit', minute: '2-digit', hour12: true
         });
 
-        const dateStr = new Date(receipt.date).toLocaleDateString('en-GB', {
-            day: '2-digit', month: 'short', year: 'numeric'
+        const dateStr = new Date(receipt.date).toLocaleString('en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', hour12: true
         });
 
         const desc = receipt.description || '';
