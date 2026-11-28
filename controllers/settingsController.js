@@ -259,7 +259,7 @@ const sendSettingsOTP = async (req, res) => {
                     to: contact.number,
                     type: 'template',
                     template: {
-                        name: 'otp',
+                        name: 'setting_login',
                         language: { code: 'en' },
                         components: [
                             {
