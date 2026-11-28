@@ -1,5 +1,26 @@
 import mongoose from 'mongoose';
 
+// Default list of places where members currently live.
+// Can be managed from Settings → Member Places.
+export const DEFAULT_MEMBER_PLACES = [
+    'Thayineri',
+    'Dubai',
+    'Sharjah',
+    'Abu Dhabi',
+    'Bangalore',
+    'Mumbai',
+    'Hyderabad',
+    'Chennai',
+    'Delhi',
+    'Saudi Arabia',
+    'Qatar',
+    'Kuwait',
+    'Bahrain',
+    'Oman',
+    'Malaysia',
+    'Other States'
+];
+
 const systemSettingsSchema = mongoose.Schema({
     alertContacts: [{
         name: { type: String, required: true },
@@ -39,6 +60,13 @@ const systemSettingsSchema = mongoose.Schema({
         automationEnabled: { type: Boolean, default: false },
         cronDay: { type: Number, default: 1 },
         cronTime: { type: String, default: '10:00' }
+    },
+    // Member module settings (e.g. list of current places)
+    memberSettings: {
+        places: {
+            type: [String],
+            default: DEFAULT_MEMBER_PLACES
+        }
     },
     // OTP for settings access
     settingsOTP: {

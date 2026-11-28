@@ -39,6 +39,11 @@ const getMembers = async (req, res) => {
             andConditions.push({ maritalStatus: req.query.maritalStatus });
         }
 
+        // Current Place filter
+        if (req.query.place && req.query.place !== 'ALL') {
+            andConditions.push({ place: req.query.place });
+        }
+
         // Frequency/Subscription filter
         if (req.query.frequency && req.query.frequency !== 'ALL') {
             if (req.query.frequency === 'None') {

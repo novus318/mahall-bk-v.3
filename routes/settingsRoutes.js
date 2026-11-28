@@ -7,6 +7,8 @@ import {
     updateCollectionSettings,
     getRentSettings,
     updateRentSettings,
+    getMemberPlaces,
+    updateMemberPlaces,
     sendSettingsOTP,
     verifySettingsOTP
 } from '../controllers/settingsController.js';
@@ -22,5 +24,9 @@ router.route('/alert-contacts').get(protect, authorize('admin'), getAlertContact
 router.route('/payments').get(protect, authorize('admin'), getPaymentSettings).put(protect, authorize('admin'), updatePaymentSettings);
 router.route('/collections').get(protect, authorize('admin'), getCollectionSettings).put(protect, authorize('admin'), updateCollectionSettings);
 router.route('/rent').get(protect, authorize('admin'), getRentSettings).put(protect, authorize('admin'), updateRentSettings);
+
+// Member places are read by the Members module (any authenticated user),
+// but only an admin can manage the list.
+router.route('/member-places').get(protect, getMemberPlaces).put(protect, authorize('admin'), updateMemberPlaces);
 
 export default router;

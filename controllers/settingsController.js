@@ -1,4 +1,4 @@
-import SystemSettings from '../models/SystemSettings.js';
+import SystemSettings, { DEFAULT_MEMBER_PLACES } from '../models/SystemSettings.js';
 import axios from 'axios';
 
 // @desc    Get alert contacts
@@ -163,6 +163,60 @@ const updateRentSettings = async (req, res) => {
 
         await settings.save();
         res.json({ status: true, message: 'Rent settings updated', data: settings.rentSettings });
+    } catch (error) {
+        res.status(500).json({ status: false, message: error.message });
+    }
+};
+
+// @desc    Get Member Places (list of places a member can currently live in)
+// @route   GET /api/settings/member-places
+// @access  Private (any authenticated user - used by the Members module)
+const getMemberPlaces = async (req, res) => {
+    try {
+        let settings = await SystemSettings.findOne();
+        if (!settings) settings = await SystemSettings.create({});
+
+        const places = settings.memberSettings?.places?.length
+            ? settings.memberSettings.places
+            : DEFAULT_MEMBER_PLACES;
+
+        res.json({ status: true, data: places });
+    } catch (error) {
+        res.status(500).json({ status: false, message: error.message });
+    }
+};
+
+// @desc    Update Member Places
+// @route   PUT /api/settings/member-places
+// @access  Private/Admin
+const updateMemberPlaces = async (req, res) => {
+    try {
+        const { places } = req.body || {};
+
+        if (!Array.isArray(places)) {
+            return res.status(400).json({ status: false, message: 'Places must be an array' });
+        }
+
+        // Trim, drop blanks and remove duplicates (case-insensitive) while keeping order
+        const seen = new Set();
+        const cleaned = [];
+        places.forEach((place) => {
+            const value = String(place || '').trim();
+            if (!value) return;
+            const key = value.toLowerCase();
+            if (seen.has(key)) return;
+            seen.add(key);
+            cleaned.push(value);
+        });
+
+        let settings = await SystemSettings.findOne();
+        if (!settings) settings = new SystemSettings({});
+        if (!settings.memberSettings) settings.memberSettings = {};
+
+        settings.memberSettings.places = cleaned;
+        await settings.save();
+
+        res.json({ status: true, message: 'Member places updated', data: cleaned });
     } catch (error) {
         res.status(500).json({ status: false, message: error.message });
     }
@@ -371,4 +425,4 @@ export const sendPaymentAlert = async (payment, action) => {
     return { sent: successful, threshold: THRESHOLD };
 };
 
-export { getAlertContacts, updateAlertContacts, getPaymentSettings, updatePaymentSettings, getCollectionSettings, updateCollectionSettings, getRentSettings, updateRentSettings, sendSettingsOTP, verifySettingsOTP };
+export { getAlertContacts, updateAlertContacts, getPaymentSettings, updatePaymentSettings, getCollectionSettings, updateCollectionSettings, getRentSettings, updateRentSettings, getMemberPlaces, updateMemberPlaces, sendSettingsOTP, verifySettingsOTP };
