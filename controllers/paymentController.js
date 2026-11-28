@@ -81,9 +81,9 @@ export const getPayments = async (req, res) => {
             ];
         }
 
-        // Filter by status if provided
+        // Filter by status if provided (supports a single value or an array)
         if (status) {
-            query.status = status;
+            query.status = Array.isArray(status) ? { $in: status } : status;
         }
 
         // Category-wise filter from backend
@@ -138,7 +138,7 @@ export const exportPayments = async (req, res) => {
             ];
         }
         if (status) {
-            query.status = status;
+            query.status = Array.isArray(status) ? { $in: status } : status;
         }
         if (category && mongoose.isValidObjectId(category)) {
             query.category = category;
