@@ -12,6 +12,10 @@ const houseSchema = mongoose.Schema({
         minLength: 6,
         maxLength: 6
     },
+    houseNumber: {
+        type: String,
+        trim: true
+    },
     address: {
         type: String
     },

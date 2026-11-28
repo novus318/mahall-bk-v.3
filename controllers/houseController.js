@@ -40,6 +40,7 @@ const getHouses = async (req, res) => {
                 $or: [
                     { name: { $regex: search, $options: 'i' } },
                     { customId: { $regex: search, $options: 'i' } },
+                    { houseNumber: { $regex: search, $options: 'i' } },
                     { address: { $regex: search, $options: 'i' } }
                 ]
             });
@@ -102,6 +103,7 @@ const getAllHouses = async (req, res) => {
             query.$or = [
                 { name: { $regex: req.query.search, $options: 'i' } },
                 { customId: { $regex: req.query.search, $options: 'i' } },
+                { houseNumber: { $regex: req.query.search, $options: 'i' } },
                 { address: { $regex: req.query.search, $options: 'i' } }
             ];
         }
@@ -125,7 +127,7 @@ const getAllHouses = async (req, res) => {
 // @access  Public
 const createHouse = async (req, res) => {
     try {
-        const { name, address, familyId } = req.body;
+        const { name, address, familyId, houseNumber } = req.body;
 
         let familyPrefix;
         let searchQuery = {};
@@ -166,6 +168,10 @@ const createHouse = async (req, res) => {
             address,
         };
 
+        if (houseNumber !== undefined) {
+            houseData.houseNumber = String(houseNumber).trim();
+        }
+
         if (familyId) {
             houseData.family = familyId;
         }
@@ -186,12 +192,15 @@ const createHouse = async (req, res) => {
 // @access  Private (Admin/Staff)
 const updateHouse = async (req, res) => {
     try {
-        const { name, address } = req.body;
+        const { name, address, houseNumber } = req.body;
         const house = await House.findById(req.params.id);
 
         if (house) {
             house.name = name !== undefined ? name : house.name;
             house.address = address !== undefined ? address : house.address;
+            if (houseNumber !== undefined) {
+                house.houseNumber = String(houseNumber).trim();
+            }
 
             if (req.body.head !== undefined && req.body.head !== (house.head ? house.head.toString() : null)) {
                 const oldHeadId = house.head;
@@ -405,6 +414,7 @@ const bulkImportHouses = async (req, res) => {
                 let name = row.name ? String(row.name).trim() : null;
                 let customId = row.customId ? String(row.customId).trim() : null;
                 const address = row.address ? String(row.address).trim() : '';
+                const houseNumber = row.houseNumber ? String(row.houseNumber).trim() : '';
 
                 // Fallback to Block/Number generation if name/customId not provided
                 if (!name && row.block && row.houseNumber) {
@@ -432,6 +442,7 @@ const bulkImportHouses = async (req, res) => {
                     await House.create({
                         name,
                         customId,
+                        houseNumber,
                         address,
                         family: familyId
                     });
