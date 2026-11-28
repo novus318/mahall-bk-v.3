@@ -4,6 +4,7 @@ import CollectionDue from '../models/CollectionDue.js';
 import RentDue from '../models/RentDue.js';
 import Payable from '../models/Payable.js';
 import Contract from '../models/Contract.js';
+import InventoryTransaction from '../models/InventoryTransaction.js';
 import ExcelJS from 'exceljs';
 import mongoose from 'mongoose';
 
@@ -540,8 +541,17 @@ export const getReceivablesReport = async (req, res) => {
             .populate({ path: 'contract', populate: { path: 'tenant', select: 'name' } })
             .lean();
 
+        // Inventory Rent Receivables (rent due on rented-out items)
+        const inventoryRentals = await InventoryTransaction.find({ typ: 'RENT_OUT', ...dateFilter })
+            .populate('items.itemId', 'name rentalRate')
+            .sort('-issuedDate')
+            .lean();
+
         const collectionPending = collectionDues.reduce((sum, d) => sum + (d.amount - (d.paidAmount || 0)), 0);
         const rentPending = rentDues.reduce((sum, d) => sum + (d.amount - (d.collectedAmount || 0)), 0);
+        const inventoryPending = inventoryRentals.reduce((sum, r) => sum + ((r.totalRentAmount || 0) - (r.paidAmount || 0)), 0);
+        const inventoryTotal = inventoryRentals.reduce((sum, r) => sum + (r.totalRentAmount || 0), 0);
+        const inventoryPaid = inventoryRentals.reduce((sum, r) => sum + (r.paidAmount || 0), 0);
 
         const data = {
             summary: {
@@ -557,13 +567,20 @@ export const getReceivablesReport = async (req, res) => {
                     paidAmount: rentDues.reduce((sum, d) => sum + (d.collectedAmount || 0), 0),
                     pendingAmount: rentPending
                 },
+                inventoryRentals: {
+                    count: inventoryRentals.length,
+                    totalAmount: inventoryTotal,
+                    paidAmount: inventoryPaid,
+                    pendingAmount: inventoryPending
+                },
                 grandTotal: {
-                    totalAmount: collectionDues.reduce((sum, d) => sum + d.amount, 0) + rentDues.reduce((sum, d) => sum + d.amount, 0),
-                    pendingAmount: collectionPending + rentPending
+                    totalAmount: collectionDues.reduce((sum, d) => sum + d.amount, 0) + rentDues.reduce((sum, d) => sum + d.amount, 0) + inventoryTotal,
+                    pendingAmount: collectionPending + rentPending + inventoryPending
                 }
             },
             collectionDues,
-            rentDues
+            rentDues,
+            inventoryRentals
         };
 
         if (format === 'excel') {
@@ -600,10 +617,16 @@ export const getReceivablesReport = async (req, res) => {
             worksheet.getCell('D7').value = data.summary.rentDues.paidAmount;
             worksheet.getCell('E7').value = data.summary.rentDues.pendingAmount;
 
-            worksheet.getCell('A9').value = 'Grand Total';
-            worksheet.getCell('A9').font = { bold: true };
-            worksheet.getCell('C9').value = data.summary.grandTotal.totalAmount;
-            worksheet.getCell('E9').value = data.summary.grandTotal.pendingAmount;
+            worksheet.getCell('A8').value = 'Inventory Rentals';
+            worksheet.getCell('B8').value = data.summary.inventoryRentals.count;
+            worksheet.getCell('C8').value = data.summary.inventoryRentals.totalAmount;
+            worksheet.getCell('D8').value = data.summary.inventoryRentals.paidAmount;
+            worksheet.getCell('E8').value = data.summary.inventoryRentals.pendingAmount;
+
+            worksheet.getCell('A10').value = 'Grand Total';
+            worksheet.getCell('A10').font = { bold: true };
+            worksheet.getCell('C10').value = data.summary.grandTotal.totalAmount;
+            worksheet.getCell('E10').value = data.summary.grandTotal.pendingAmount;
 
             // Collection Dues detail
             const row = 11;
@@ -638,6 +661,24 @@ export const getReceivablesReport = async (req, res) => {
                 worksheet.getCell(rRow + 2 + i, 4).value = d.collectedAmount || 0;
                 worksheet.getCell(rRow + 2 + i, 5).value = d.amount - (d.collectedAmount || 0);
                 worksheet.getCell(rRow + 2 + i, 6).value = d.status;
+            });
+
+            // Inventory Rentals detail
+            const iRow = rRow + 2 + rentDues.length + 1;
+            worksheet.getCell(iRow, 1).value = 'Inventory Rentals';
+            worksheet.getCell(iRow, 1).font = { bold: true, size: 12 };
+            ['Customer', 'Items', 'Issued Date', 'Amount', 'Paid', 'Pending', 'Status'].forEach((h, i) => {
+                worksheet.getCell(iRow + 1, i + 1).value = h;
+                worksheet.getRow(iRow + 1).font = { bold: true };
+            });
+            inventoryRentals.forEach((r, i) => {
+                worksheet.getCell(iRow + 2 + i, 1).value = r.customerName || 'N/A';
+                worksheet.getCell(iRow + 2 + i, 2).value = (r.items || []).map((it) => it.itemId?.name || 'Item').join(', ');
+                worksheet.getCell(iRow + 2 + i, 3).value = r.issuedDate ? new Date(r.issuedDate).toLocaleDateString() : '';
+                worksheet.getCell(iRow + 2 + i, 4).value = r.totalRentAmount || 0;
+                worksheet.getCell(iRow + 2 + i, 5).value = r.paidAmount || 0;
+                worksheet.getCell(iRow + 2 + i, 6).value = (r.totalRentAmount || 0) - (r.paidAmount || 0);
+                worksheet.getCell(iRow + 2 + i, 7).value = r.status;
             });
 
             worksheet.columns.forEach(col => { col.width = 18; });

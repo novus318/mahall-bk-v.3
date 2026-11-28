@@ -9,6 +9,9 @@ connectDB();
 
 const app = express();
 
+// Disable automatic ETag/304 responses so API consumers always get fresh JSON
+app.set('etag', false);
+
 app.use(cors({
     origin: ['http://localhost:3000', 'https://c.vellapmahal.in', 'https://www.vellapmahal.in'],
     credentials: true

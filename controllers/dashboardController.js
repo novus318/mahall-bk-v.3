@@ -10,6 +10,8 @@ import CollectionDue from '../models/CollectionDue.js';
 import Account from '../models/Account.js';
 import AccountTransaction from '../models/AccountTransaction.js';
 import Payable from '../models/Payable.js';
+import InventoryItem from '../models/InventoryItem.js';
+import InventoryTransaction from '../models/InventoryTransaction.js';
 
 export const getDashboardStats = async (req, res) => {
     try {
@@ -32,7 +34,9 @@ export const getDashboardStats = async (req, res) => {
             payslipStats,
             paymentStats,
             securityDepositsStats,
-            loansStats
+            loansStats,
+            inventoryRentStats,
+            inventoryItemStats
         ] = await Promise.all([
             // 1. Counts (4 queries in parallel)
             Member.countDocuments(),
@@ -213,6 +217,52 @@ export const getDashboardStats = async (req, res) => {
                         }
                     }
                 }
+            ]),
+
+            // 10. Inventory Rent Receivables (rent due on rented-out items)
+            InventoryTransaction.aggregate([
+                { $match: { typ: 'RENT_OUT' } },
+                {
+                    $addFields: {
+                        pendingAmount: {
+                            $subtract: ['$totalRentAmount', { $ifNull: ['$paidAmount', 0] }]
+                        }
+                    }
+                },
+                {
+                    $group: {
+                        _id: null,
+                        totalRent: { $sum: '$totalRentAmount' },
+                        totalPaid: { $sum: { $ifNull: ['$paidAmount', 0] } },
+                        totalPending: { $sum: '$pendingAmount' },
+                        count: { $sum: 1 },
+                        pendingCount: {
+                            $sum: {
+                                $cond: [{ $gt: ['$pendingAmount', 0] }, 1, 0]
+                            }
+                        },
+                        activeCount: {
+                            $sum: {
+                                $cond: [{ $eq: ['$status', 'ACTIVE'] }, 1, 0]
+                            }
+                        }
+                    }
+                }
+            ]),
+
+            // 11. Inventory Items summary
+            InventoryItem.aggregate([
+                {
+                    $group: {
+                        _id: null,
+                        totalItems: { $sum: 1 },
+                        totalQuantity: { $sum: '$totalQuantity' },
+                        availableQuantity: { $sum: '$availableQuantity' },
+                        rentedQuantity: { $sum: { $subtract: ['$totalQuantity', '$availableQuantity'] } },
+                        stockValue: { $sum: { $multiply: ['$availableQuantity', '$averageValue'] } },
+                        monthlyRentalValue: { $sum: { $multiply: ['$availableQuantity', '$rentalRate'] } }
+                    }
+                }
             ])
         ]);
 
@@ -283,9 +333,27 @@ export const getDashboardStats = async (req, res) => {
         const loansCount = loansStats[0]?.count || 0;
         const loansOverdueCount = loansStats[0]?.overdueCount || 0;
 
+        // Inventory Rent Receivables
+        const inventoryRent = inventoryRentStats[0] || {};
+        const inventoryRentPending = inventoryRent.totalPending || 0;
+        const inventoryRentCollected = inventoryRent.totalPaid || 0;
+        const inventoryRentTotal = inventoryRent.totalRent || 0;
+        const inventoryRentCount = inventoryRent.pendingCount || 0;
+        const inventoryRentalsCount = inventoryRent.count || 0;
+        const inventoryActiveRentals = inventoryRent.activeCount || 0;
+
+        // Inventory Items
+        const inventoryItems = inventoryItemStats[0] || {};
+        const inventoryTotalItems = inventoryItems.totalItems || 0;
+        const inventoryTotalQuantity = inventoryItems.totalQuantity || 0;
+        const inventoryAvailableQuantity = inventoryItems.availableQuantity || 0;
+        const inventoryRentedQuantity = inventoryItems.rentedQuantity || 0;
+        const inventoryStockValue = inventoryItems.stockValue || 0;
+        const inventoryMonthlyRentalValue = inventoryItems.monthlyRentalValue || 0;
+
         // Calculate Total Receivables and Payables
-        const totalReceivablesPending = houseDuesPending + memberDuesPending + rentDuesPending;
-        const totalReceivablesCollected = houseDuesCollectedAmount + memberDuesCollectedAmount + rentCollectedAmount;
+        const totalReceivablesPending = houseDuesPending + memberDuesPending + rentDuesPending + inventoryRentPending;
+        const totalReceivablesCollected = houseDuesCollectedAmount + memberDuesCollectedAmount + rentCollectedAmount + inventoryRentCollected;
 
         const totalPayablesPending = pendingSalaries + pendingPayments + securityDeposits + loansPending;
         const totalPayablesPaid = paidSalariesAmount + completedPaymentsAmount + depositsReturned + loansRepaid;
@@ -295,7 +363,8 @@ export const getDashboardStats = async (req, res) => {
                 members: totalMembers,
                 families: activeFamilies,
                 tenants: activeTenants,
-                houses: houses
+                houses: houses,
+                inventoryItems: inventoryTotalItems
             },
             financials: {
                 balance: totalBalance,
@@ -322,6 +391,30 @@ export const getDashboardStats = async (req, res) => {
                         pending: rentDuesPending,
                         collected: rentCollectedAmount,
                         count: rentDuesCount
+                    },
+                    inventoryRent: {
+                        pending: inventoryRentPending,
+                        collected: inventoryRentCollected,
+                        count: inventoryRentCount,
+                        total: inventoryRentTotal,
+                        rentalsCount: inventoryRentalsCount,
+                        activeCount: inventoryActiveRentals
+                    }
+                },
+
+                // Inventory (stock + rental receivables)
+                inventory: {
+                    totalItems: inventoryTotalItems,
+                    totalQuantity: inventoryTotalQuantity,
+                    availableQuantity: inventoryAvailableQuantity,
+                    rentedQuantity: inventoryRentedQuantity,
+                    stockValue: inventoryStockValue,
+                    monthlyRentalValue: inventoryMonthlyRentalValue,
+                    activeRentals: inventoryActiveRentals,
+                    rent: {
+                        pending: inventoryRentPending,
+                        collected: inventoryRentCollected,
+                        total: inventoryRentTotal
                     }
                 },
 
@@ -461,6 +554,116 @@ export const getRecentActivity = async (req, res) => {
         });
     } catch (error) {
         console.error("Recent Activity Error:", error);
+        res.status(500).json({ message: error.message });
+    }
+};
+
+// GET /api/dashboard/inventory
+// Inventory stock summary + rent receivables (money owed on rented-out items)
+export const getInventoryStats = async (req, res) => {
+    try {
+        const [itemStats, rentals] = await Promise.all([
+            InventoryItem.aggregate([
+                {
+                    $group: {
+                        _id: null,
+                        totalItems: { $sum: 1 },
+                        totalQuantity: { $sum: '$totalQuantity' },
+                        availableQuantity: { $sum: '$availableQuantity' },
+                        rentedQuantity: { $sum: { $subtract: ['$totalQuantity', '$availableQuantity'] } },
+                        stockValue: { $sum: { $multiply: ['$availableQuantity', '$averageValue'] } },
+                        monthlyRentalValue: { $sum: { $multiply: ['$availableQuantity', '$rentalRate'] } }
+                    }
+                }
+            ]),
+            InventoryTransaction.find({ typ: 'RENT_OUT' })
+                .populate('items.itemId', 'name rentalRate')
+                .sort('-issuedDate')
+                .lean()
+        ]);
+
+        const items = itemStats[0] || {};
+
+        // Normalize rentals and calculate pending amount
+        const rentalRows = rentals.map((r) => {
+            const totalRentAmount = r.totalRentAmount || 0;
+            const paidAmount = r.paidAmount || 0;
+            return {
+                _id: r._id,
+                customerName: r.customerName,
+                customerPhone: r.customerPhone,
+                issuedDate: r.issuedDate,
+                returnedDate: r.returnedDate,
+                status: r.status,
+                items: (r.items || []).map((i) => ({
+                    itemId: i.itemId?._id,
+                    name: i.itemId?.name || 'Item',
+                    quantity: i.quantity,
+                    rentPerUnit: i.rentPerUnit,
+                    amount: i.amount || 0
+                })),
+                totalRentAmount,
+                paidAmount,
+                pendingAmount: totalRentAmount - paidAmount
+            };
+        });
+
+        const totalRent = rentalRows.reduce((sum, r) => sum + r.totalRentAmount, 0);
+        const totalCollected = rentalRows.reduce((sum, r) => sum + r.paidAmount, 0);
+        const totalPending = rentalRows.reduce((sum, r) => sum + r.pendingAmount, 0);
+        const pendingRentals = rentalRows.filter((r) => r.pendingAmount > 0);
+
+        // Per item receivable breakdown (payments are allocated pro-rata across items)
+        const itemMap = new Map();
+        rentalRows.forEach((r) => {
+            r.items.forEach((it) => {
+                const key = it.itemId || it.name;
+                if (!itemMap.has(key)) {
+                    itemMap.set(key, {
+                        itemId: it.itemId,
+                        name: it.name,
+                        rentals: 0,
+                        quantity: 0,
+                        totalRent: 0,
+                        collected: 0,
+                        pending: 0
+                    });
+                }
+                const entry = itemMap.get(key);
+                const ratio = r.totalRentAmount > 0 ? r.totalRentAmount : 0;
+                const paidShare = ratio > 0 ? (r.paidAmount * it.amount) / ratio : 0;
+                entry.rentals += 1;
+                entry.quantity += it.quantity || 0;
+                entry.totalRent += it.amount || 0;
+                entry.collected += paidShare;
+                entry.pending += (it.amount || 0) - paidShare;
+            });
+        });
+
+        res.status(200).json({
+            summary: {
+                totalItems: items.totalItems || 0,
+                totalQuantity: items.totalQuantity || 0,
+                availableQuantity: items.availableQuantity || 0,
+                rentedQuantity: items.rentedQuantity || 0,
+                stockValue: items.stockValue || 0,
+                monthlyRentalValue: items.monthlyRentalValue || 0,
+                totalRentals: rentalRows.length,
+                activeRentals: rentalRows.filter((r) => r.status === 'ACTIVE').length,
+                pendingRentals: pendingRentals.length,
+                totalRent,
+                totalCollected,
+                totalPending
+            },
+            itemReceivables: Array.from(itemMap.values()).map((i) => ({
+                ...i,
+                collected: Math.round(i.collected * 100) / 100,
+                pending: Math.round(i.pending * 100) / 100
+            })),
+            rentals: rentalRows
+        });
+    } catch (error) {
+        console.error("Dashboard Inventory Error:", error);
         res.status(500).json({ message: error.message });
     }
 };
