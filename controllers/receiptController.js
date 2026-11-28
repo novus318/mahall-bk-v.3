@@ -8,6 +8,31 @@ import Account from '../models/Account.js';
 import AccountTransaction from '../models/AccountTransaction.js';
 import PDFDocument from 'pdfkit';
 
+// Normalise a filter value into a Date.
+// - A bare "YYYY-MM-DD" is treated as a local calendar day boundary.
+// - A full ISO timestamp (sent by the UI) is used exactly as-is.
+const parseFilterDate = (value, endOfDay = false) => {
+    if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+        const [year, month, day] = value.split('-').map(Number);
+        return endOfDay
+            ? new Date(year, month - 1, day, 23, 59, 59, 999)
+            : new Date(year, month - 1, day, 0, 0, 0, 0);
+    }
+    return new Date(value);
+};
+
+// A receipt date must always carry a time. When the client sends a bare
+// calendar date (midnight), stamp it with the current time of day instead.
+const withCurrentTimeIfDateOnly = (value) => {
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return new Date();
+    if (parsed.getHours() === 0 && parsed.getMinutes() === 0 && parsed.getSeconds() === 0) {
+        const now = new Date();
+        parsed.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+    }
+    return parsed;
+};
+
 // --- Categories ---
 
 export const getReceiptCategories = async (req, res) => {
@@ -90,12 +115,8 @@ export const getReceipts = async (req, res) => {
         // Date-wise filter from backend (inclusive of the "to" day)
         if (from || to) {
             query.date = {};
-            if (from) query.date.$gte = new Date(from);
-            if (to) {
-                const end = new Date(to);
-                end.setDate(end.getDate() + 1);
-                query.date.$lt = end;
-            }
+            if (from) query.date.$gte = parseFilterDate(from);
+            if (to) query.date.$lte = parseFilterDate(to, true);
         }
 
         const count = await Receipt.countDocuments(query);
@@ -138,12 +159,8 @@ export const exportReceipts = async (req, res) => {
         }
         if (from || to) {
             query.date = {};
-            if (from) query.date.$gte = new Date(from);
-            if (to) {
-                const end = new Date(to);
-                end.setDate(end.getDate() + 1);
-                query.date.$lt = end;
-            }
+            if (from) query.date.$gte = parseFilterDate(from);
+            if (to) query.date.$lte = parseFilterDate(to, true);
         }
 
         const receipts = await Receipt.find(query)
@@ -268,7 +285,7 @@ export const createReceipt = async (req, res) => {
         // 4. Create Receipt
         const receipt = await Receipt.create({
             receiptNo,
-            date: date || new Date(),
+            date: date ? withCurrentTimeIfDateOnly(date) : new Date(),
             account: accountId,
             category: categoryId,
             payer,
