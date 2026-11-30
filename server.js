@@ -60,6 +60,7 @@ app.use('/api/collections', collectionRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/receipts', receiptRoutes);
 app.use('/api/staff', staffRoutes);
+app.use('/api/contracts', contractRoutes);
 app.use('/api/death-registers', deathRegisterRoutes);
 app.use('/api/nikah-registers', nikahRegisterRoutes);
 app.use('/api', mahallRoutes);
@@ -68,7 +69,6 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/accounts', accountRoutes);
 app.use('/api/buildings', buildingRoutes);
-app.use('/api/contracts', contractRoutes);
 app.use('/api/payables', payableRoutes);
 
 
