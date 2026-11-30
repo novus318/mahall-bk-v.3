@@ -580,7 +580,7 @@ const downloadCollectionReceiptPdf = async (req, res) => {
 
         let ph = MG;
         ph += 9;                        // org full name
-        ph += 7;                        // (TMJ)
+        ph += 7;                        // (VKJ)
         ph += 8;                        // address line 1
         ph += 8;                        // address line 2
         ph += 5;                        // hr
@@ -630,19 +630,19 @@ const downloadCollectionReceiptPdf = async (req, res) => {
         };
 
         doc.font('Helvetica-Bold').fontSize(7).fillColor('#000')
-            .text('THAYINERI MUSLIM JAMA-AT', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
         y += 9;
 
         doc.font('Helvetica').fontSize(6).fillColor('#000')
-            .text('(TMJ)', MG, y, { width: CW, align: 'center' });
+            .text('(VKJ)', MG, y, { width: CW, align: 'center' });
         y += 7;
 
         doc.font('Helvetica').fontSize(5.5).fillColor('#000')
-            .text('Thayineri Kara Road, Thayineri,', MG, y, { width: CW, align: 'center' });
+            .text('Vellap, Thrikkaripur,', MG, y, { width: CW, align: 'center' });
         y += 8;
 
         doc.fontSize(5.5)
-            .text('Kerala 670307 | Ph: +91 8129059992', MG, y, { width: CW, align: 'center' });
+            .text('Kerala 670307 | Ph: +91 9567234112', MG, y, { width: CW, align: 'center' });
         y += 8;
 
         hr();
@@ -766,10 +766,10 @@ const getCollectionPrintData = async (req, res) => {
         });
 
         const lines = [
-            { type: 0, content: "THAYINERI MUSLIM JAMA-AT", bold: 1, align: 1, format: 2 },
-            { type: 0, content: "(TMJ)", bold: 1, align: 1, format: 0 },
-            { type: 0, content: "Thayineri Kara Road, Thayineri,", bold: 0, align: 1, format: 0 },
-            { type: 0, content: "Kerala 670307 | Ph: +91 8129059992", bold: 0, align: 1, format: 0 },
+            { type: 0, content: "VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE", bold: 1, align: 1, format: 2 },
+            { type: 0, content: "(VKJ)", bold: 1, align: 1, format: 0 },
+            { type: 0, content: "Vellap, Thrikkaripur,", bold: 0, align: 1, format: 0 },
+            { type: 0, content: "Kerala 670307 | Ph: +91 9567234112", bold: 0, align: 1, format: 0 },
             { type: 0, content: " ", bold: 0, align: 0, format: 0 },
             { type: 0, content: title, bold: 1, align: 1, format: 0 },
             { type: 0, content: "--------------------------------", bold: 0, align: 0, format: 0 },

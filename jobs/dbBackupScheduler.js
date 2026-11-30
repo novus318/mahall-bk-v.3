@@ -33,7 +33,7 @@ const sendBackupEmail = async (backupContent) => {
     validateEmailConfig();
 
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const filename = `tmj-mahall-backup-${timestamp}.json`;
+    const filename = `VKJ-mahall-backup-${timestamp}.json`;
 
     const transporter = nodemailer.createTransport({
         service: 'gmail',
@@ -44,7 +44,7 @@ const sendBackupEmail = async (backupContent) => {
     });
 
     await transporter.sendMail({
-        from: `"TMJ Mahall Backup" <${process.env.EMAIL_USER}>`,
+        from: `"VKJ Mahall Backup" <${process.env.EMAIL_USER}>`,
         to: process.env.BACKUP_RECIPIENT_EMAIL,
         subject: `DB Backup - ${new Date().toLocaleString()}`,
         text: 'Attached is the automated weekly database backup.',

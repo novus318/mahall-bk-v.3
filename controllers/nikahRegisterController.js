@@ -83,15 +83,15 @@ export const downloadNikahCertificatePdf = async (req, res) => {
         let y = MG;
 
         doc.font('Helvetica-Bold').fontSize(18).fillColor('#000')
-            .text('THAYINERI MUSLIM JAMA-AT', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
         y += 22;
 
         doc.font('Helvetica-Bold').fontSize(11).fillColor('#000')
-            .text('(TMJ)', MG, y, { width: CW, align: 'center' });
+            .text('(VKJ)', MG, y, { width: CW, align: 'center' });
         y += 16;
 
         doc.font('Helvetica').fontSize(9).fillColor('#555')
-            .text('Thayineri Kara Road, Thayineri, Kerala 670307 | Ph: +91 8129059992', MG, y, { width: CW, align: 'center' });
+            .text('Vellap, Thrikkaripur, Kerala 670307 | Ph: +91 9567234112', MG, y, { width: CW, align: 'center' });
         y += 14;
 
         doc.lineWidth(1).moveTo(MG, y).lineTo(PW - MG, y).strokeColor('#000').stroke();
