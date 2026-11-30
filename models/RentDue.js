@@ -39,6 +39,9 @@ const rentDueSchema = new Schema({
         collectedAfter: { type: Number },
         balanceAfter: { type: Number },
         notes: String,
+        // New rent receipts are stored in their own collection.
+        rentReceipt: { type: Schema.Types.ObjectId, ref: 'RentReceipt' },
+        // Legacy link to the old generic Receipt collection.
         receipt: { type: Schema.Types.ObjectId, ref: 'Receipt' }
     }],
     notes: {

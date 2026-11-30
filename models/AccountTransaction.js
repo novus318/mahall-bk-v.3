@@ -22,6 +22,10 @@ const accountTransactionSchema = new mongoose.Schema({
         type: mongoose.Schema.Types.ObjectId,
         ref: 'CollectionReceipt'
     },
+    rentReceipt: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'RentReceipt'
+    },
     inventoryReceipt: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'InventoryReceipt'

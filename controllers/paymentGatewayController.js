@@ -4,6 +4,7 @@ import Razorpay from 'razorpay';
 import dotenv from 'dotenv';
 import axios from 'axios';
 import Receipt from '../models/Receipt.js';
+import RentReceipt from '../models/RentReceipt.js';
 import ReceiptCategory from '../models/ReceiptCategory.js';
 import Account from '../models/Account.js';
 import AccountTransaction from '../models/AccountTransaction.js';
@@ -97,16 +98,20 @@ export const handleWebhook = async (req, res) => {
                         }
 
                         const tenant = rentDue.contract?.tenant;
-                        const receipt = await Receipt.create({
+                        const rentReceipt = await RentReceipt.create({
                             receiptNo,
                             date: new Date(),
                             amount: payAmount,
-                            type: 'INCOME',
+                            rentDue: rentDue._id,
+                            contract: rentDue.contract?._id,
                             account: account._id,
-                            payer: tenant?.name || notes.name || 'Online Payment',
-                            payerContact: tenant?.phone || notes.contact || '',
+                            payer: {
+                                name: tenant?.name || notes.name || 'Online Payment',
+                                phone: tenant?.phone || notes.contact || ''
+                            },
+                            monthYear: rentDue.monthYear,
                             description: `Rent Payment - ${rentDue.monthYear} (${tenant?.name || 'Tenant'}) - Razorpay Ref: ${payment.id}`,
-                            items: [{ description: `Rent for ${rentDue.monthYear}`, amount: payAmount }]
+                            mode: 'ONLINE'
                         });
 
                         const newCollected = rentDue.collectedAmount + payAmount;
@@ -117,7 +122,7 @@ export const handleWebhook = async (req, res) => {
                             collectedAfter: newCollected,
                             balanceAfter: rentDue.amount - newCollected,
                             notes: `Razorpay: ${payment.id}`,
-                            receipt: receipt._id
+                            rentReceipt: rentReceipt._id
                         });
 
                         rentDue.collectedAmount = newCollected;
@@ -135,7 +140,7 @@ export const handleWebhook = async (req, res) => {
                             await AccountTransaction.create([{
                                 account: account._id,
                                 contract: rentDue.contract._id,
-                                receipt: receipt._id,
+                                rentReceipt: rentReceipt._id,
                                 type: 'INCOME',
                                 amount: payAmount,
                                 balanceAfter: account.balance,
@@ -183,7 +188,7 @@ export const handleWebhook = async (req, res) => {
                                             sub_type: 'url',
                                             index: '0',
                                             parameters: [
-                                                { type: 'text', text: 'api/receipts/' + receipt._id.toString() + '/pdf' }
+                                                { type: 'text', text: 'api/contracts/receipts/' + rentReceipt._id.toString() + '/pdf' }
                                             ]
                                         }]
                                     }

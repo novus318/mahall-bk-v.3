@@ -7,6 +7,7 @@ import RentDue from '../models/RentDue.js';
 import Account from '../models/Account.js';
 import AccountTransaction from '../models/AccountTransaction.js';
 import Receipt from '../models/Receipt.js';
+import RentReceipt from '../models/RentReceipt.js';
 import ReceiptCategory from '../models/ReceiptCategory.js';
 import PaymentCategory from '../models/PaymentCategory.js';
 import SystemSettings from '../models/SystemSettings.js';
@@ -334,16 +335,28 @@ const getFinancials = async (req, res) => {
     try {
         const rents = await RentDue.find({ contract: req.params.id }).sort({ monthYear: 1 });
 
-        // Collect all receipt IDs from rent transactions
-        const receiptIds = rents.flatMap(r =>
+        // Collect both new rent receipts and legacy receipt IDs from transactions
+        const rentReceiptIds = rents.flatMap(r =>
+            (r.transactions || []).map(t => t.rentReceipt).filter(Boolean)
+        );
+        const legacyReceiptIds = rents.flatMap(r =>
             (r.transactions || []).map(t => t.receipt).filter(Boolean)
         );
 
         // Fetch receipt info for all referenced receipts
         let receiptMap = {};
-        if (receiptIds.length > 0) {
-            const receipts = await Receipt.find({ _id: { $in: receiptIds } }).select('_id receiptNo');
-            receiptMap = Object.fromEntries(receipts.map(r => [r._id.toString(), { _id: r._id, receiptNo: r.receiptNo }]));
+        let legacyReceiptMap = {};
+        if (rentReceiptIds.length > 0 || legacyReceiptIds.length > 0) {
+            const [rentReceipts, legacyReceipts] = await Promise.all([
+                rentReceiptIds.length > 0
+                    ? RentReceipt.find({ _id: { $in: rentReceiptIds } }).select('_id receiptNo')
+                    : [],
+                legacyReceiptIds.length > 0
+                    ? Receipt.find({ _id: { $in: legacyReceiptIds } }).select('_id receiptNo')
+                    : []
+            ]);
+            receiptMap = Object.fromEntries(rentReceipts.map(r => [r._id.toString(), { _id: r._id, receiptNo: r.receiptNo, type: 'RENT' }]));
+            legacyReceiptMap = Object.fromEntries(legacyReceipts.map(r => [r._id.toString(), { _id: r._id, receiptNo: r.receiptNo, type: 'LEGACY' }]));
         }
 
         // Enrich transactions with receipt info
@@ -351,7 +364,8 @@ const getFinancials = async (req, res) => {
             const doc = r.toObject();
             doc.transactions = (doc.transactions || []).map(t => ({
                 ...t,
-                receipt: t.receipt ? receiptMap[t.receipt.toString()] || null : null
+                rentReceipt: t.rentReceipt ? receiptMap[t.rentReceipt.toString()] || null : null,
+                receipt: t.receipt ? legacyReceiptMap[t.receipt.toString()] || null : null
             }));
             return doc;
         });
@@ -447,23 +461,27 @@ const payRent = async (req, res) => {
             const nextNum = settings.rentSettings?.receiptCurrentNumber || 1;
             const receiptNo = `${prefix}${new Date().getFullYear()}-${nextNum}`;
 
-            const receipt = await Receipt.create([{
+            const rentReceipt = await RentReceipt.create([{
                 receiptNo,
                 date: paymentDate,
                 amount: paymentAmount,
-                type: 'INCOME',
+                rentDue: rentDue._id,
+                contract: rentDue.contract._id,
                 account: account ? account._id : undefined,
-                payer: rentDue.contract.tenant.name,
-                payerContact: rentDue.contract.tenant.phone,
+                payer: {
+                    name: rentDue.contract.tenant.name,
+                    phone: rentDue.contract.tenant.phone
+                },
+                monthYear: rentDue.monthYear,
                 description: `Rent Payment - ${rentDue.monthYear} (${rentDue.contract.tenant.name})`,
-                items: [{ description: `Rent for ${rentDue.monthYear}`, amount: paymentAmount }]
+                mode: req.body.mode || 'CASH'
             }], { session });
 
             if (account) {
                 await AccountTransaction.create([{
                     account: account._id,
                     contract: rentDue.contract._id,
-                    receipt: receipt[0]._id,
+                    rentReceipt: rentReceipt[0]._id,
                     type: 'INCOME',
                     amount: paymentAmount,
                     balanceAfter: account.balance,
@@ -480,7 +498,7 @@ const payRent = async (req, res) => {
                 collectedAfter: newCollected,
                 balanceAfter: rentDue.amount - newCollected,
                 notes: notes,
-                receipt: receipt[0]._id
+                rentReceipt: rentReceipt[0]._id
             });
 
             rentDue.collectedAmount = newCollected;
@@ -526,7 +544,7 @@ const payRent = async (req, res) => {
                                 sub_type: 'url',
                                 index: '0',
                                 parameters: [
-                                    { type: 'text', text: 'api/receipts/' + receipt[0]._id.toString() + '/pdf' }
+                                    { type: 'text', text: 'api/contracts/receipts/' + rentReceipt[0]._id.toString() + '/pdf' }
                                 ]
                             }]
                         }

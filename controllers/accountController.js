@@ -246,6 +246,7 @@ export const getAccountTransactions = async (req, res) => {
             .populate('relatedAccount', 'name')
             .populate('payment', 'receiptNo _id')
             .populate('receipt', 'receiptNo _id')
+            .populate('rentReceipt', 'receiptNo _id')
             .populate('staff', '_id')
             .populate('contract', '_id')
             .populate({
@@ -291,6 +292,7 @@ export const getAllTransactions = async (req, res) => {
             .populate('relatedAccount', 'name')
             .populate('payment', 'receiptNo _id')
             .populate('receipt', 'receiptNo _id')
+            .populate('rentReceipt', 'receiptNo _id')
             .populate('staff', '_id')
             .populate('contract', '_id')
             .populate({
