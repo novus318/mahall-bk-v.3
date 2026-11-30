@@ -500,11 +500,11 @@ export const downloadInventoryReceiptPdf = async (req, res) => {
         let y = MARGIN;
 
         // Header
-        doc.font('Helvetica-Bold').fontSize(16).text('THAYINERI JUMA MASJID', MARGIN, y, { width: CONTENT_WIDTH, align: 'center' });
+        doc.font('Helvetica-Bold').fontSize(16).text('VELLAP JUMA MASJID', MARGIN, y, { width: CONTENT_WIDTH, align: 'center' });
         y += 18;
         doc.font('Helvetica').fontSize(9).text('(VKJ)', MARGIN, y, { width: CONTENT_WIDTH, align: 'center' });
         y += 15;
-        doc.fontSize(8).text('458X+XVH, Thayineri Road, Thrikaripur, Kerala 670307', MARGIN, y, { width: CONTENT_WIDTH, align: 'center' });
+        doc.fontSize(8).text('458X+XVH, VELLAP Road, Thrikaripur, Kerala 670307', MARGIN, y, { width: CONTENT_WIDTH, align: 'center' });
         y += 20;
 
         doc.lineWidth(1).moveTo(MARGIN, y).lineTo(PAGE_WIDTH - MARGIN, y).stroke();

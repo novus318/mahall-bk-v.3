@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 // Default list of places where members currently live.
 // Can be managed from Settings → Member Places.
 export const DEFAULT_MEMBER_PLACES = [
-    'Thayineri',
+    'VELLAP',
     'Dubai',
     'Sharjah',
     'Abu Dhabi',
