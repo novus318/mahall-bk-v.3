@@ -3,6 +3,7 @@ import AccountTransaction from '../models/AccountTransaction.js';
 import CollectionDue from '../models/CollectionDue.js';
 import RentDue from '../models/RentDue.js';
 import Payable from '../models/Payable.js';
+import Payment from '../models/Payment.js';
 import Contract from '../models/Contract.js';
 import InventoryTransaction from '../models/InventoryTransaction.js';
 import ExcelJS from 'exceljs';
@@ -715,21 +716,56 @@ export const getPayablesReport = async (req, res) => {
             .populate('account', 'name type')
             .lean();
 
-        const totalLoanAmount = payables.reduce((sum, p) => sum + p.amount, 0);
-        const totalRepaid = payables.reduce((sum, p) => sum + (p.totalRepaid || 0), 0);
-        const totalBalanceDue = payables.reduce((sum, p) => sum + (p.balanceDue || 0), 0);
+        // Pending payments (unpaid expenses / credit purchases) are also amounts the organization owes.
+        // Include them only when no status filter is applied or when "PENDING" is explicitly selected.
+        const includePendingPayments = !status || status === 'PENDING';
+        let pendingPayments = [];
+        if (includePendingPayments) {
+            pendingPayments = await Payment.find({ ...dateFilter, status: 'PENDING' })
+                .populate('category', 'name')
+                .populate('account', 'name type')
+                .lean();
+        }
+
+        const pendingPaymentPayables = pendingPayments.map(p => ({
+            _id: p._id,
+            source: 'PAYMENT',
+            receiptNo: p.receiptNo,
+            lenderName: p.payee || p.category?.name || 'Unnamed Payee',
+            lenderContact: p.payeeContact,
+            lenderType: 'PAYMENT',
+            loanType: p.category?.name || 'CREDIT',
+            amount: p.amount || 0,
+            totalRepaid: 0,
+            balanceDue: p.amount || 0,
+            loanDate: p.date || p.createdAt,
+            dueDate: null,
+            status: 'PENDING',
+            account: p.account,
+            notes: p.description || p.notes
+        }));
+
+        const combinedPayables = [...payables, ...pendingPaymentPayables].sort(
+            (a, b) => new Date(b.loanDate || 0) - new Date(a.loanDate || 0)
+        );
+
+        const totalLoanAmount = combinedPayables.reduce((sum, p) => sum + (p.amount || 0), 0);
+        const totalRepaid = combinedPayables.reduce((sum, p) => sum + (p.totalRepaid || 0), 0);
+        const totalBalanceDue = combinedPayables.reduce((sum, p) => sum + (p.balanceDue || 0), 0);
 
         const data = {
             summary: {
-                totalCount: payables.length,
+                totalCount: combinedPayables.length,
                 totalLoanAmount,
                 totalRepaid,
                 totalBalanceDue,
                 activeCount: payables.filter(p => p.status === 'ACTIVE').length,
                 partialCount: payables.filter(p => p.status === 'PARTIALLY_REPAID').length,
-                overdueCount: payables.filter(p => p.status === 'OVERDUE').length
+                overdueCount: payables.filter(p => p.status === 'OVERDUE').length,
+                pendingPaymentCount: pendingPaymentPayables.length,
+                pendingPaymentAmount: pendingPaymentPayables.reduce((sum, p) => sum + (p.amount || 0), 0)
             },
-            payables
+            payables: combinedPayables
         };
 
         if (format === 'excel') {
@@ -755,25 +791,27 @@ export const getPayablesReport = async (req, res) => {
             worksheet.getCell('B7').value = data.summary.totalRepaid;
             worksheet.getCell('A8').value = 'Total Balance Due';
             worksheet.getCell('B8').value = data.summary.totalBalanceDue;
-            [5, 6, 7, 8].forEach(r => { worksheet.getRow(r).font = { bold: true }; });
+            worksheet.getCell('A9').value = 'Pending Payments';
+            worksheet.getCell('B9').value = `${data.summary.pendingPaymentCount} (₹${data.summary.pendingPaymentAmount})`;
+            [5, 6, 7, 8, 9].forEach(r => { worksheet.getRow(r).font = { bold: true }; });
 
-            worksheet.getCell('A10').value = 'Details';
-            worksheet.getCell('A10').font = { bold: true, size: 12 };
+            worksheet.getCell('A11').value = 'Details';
+            worksheet.getCell('A11').font = { bold: true, size: 12 };
             ['Lender', 'Type', 'Loan Type', 'Amount', 'Repaid', 'Balance', 'Loan Date', 'Due Date', 'Status'].forEach((h, i) => {
-                worksheet.getCell(11, i + 1).value = h;
-                worksheet.getRow(11).font = { bold: true };
+                worksheet.getCell(12, i + 1).value = h;
+                worksheet.getRow(12).font = { bold: true };
             });
 
-            payables.forEach((p, i) => {
-                worksheet.getCell(12 + i, 1).value = p.lenderName;
-                worksheet.getCell(12 + i, 2).value = p.lenderType;
-                worksheet.getCell(12 + i, 3).value = p.loanType;
-                worksheet.getCell(12 + i, 4).value = p.amount;
-                worksheet.getCell(12 + i, 5).value = p.totalRepaid || 0;
-                worksheet.getCell(12 + i, 6).value = p.balanceDue || 0;
-                worksheet.getCell(12 + i, 7).value = p.loanDate ? new Date(p.loanDate).toLocaleDateString() : '';
-                worksheet.getCell(12 + i, 8).value = p.dueDate ? new Date(p.dueDate).toLocaleDateString() : '';
-                worksheet.getCell(12 + i, 9).value = p.status;
+            data.payables.forEach((p, i) => {
+                worksheet.getCell(13 + i, 1).value = p.lenderName;
+                worksheet.getCell(13 + i, 2).value = p.lenderType;
+                worksheet.getCell(13 + i, 3).value = p.loanType;
+                worksheet.getCell(13 + i, 4).value = p.amount;
+                worksheet.getCell(13 + i, 5).value = p.totalRepaid || 0;
+                worksheet.getCell(13 + i, 6).value = p.balanceDue || 0;
+                worksheet.getCell(13 + i, 7).value = p.loanDate ? new Date(p.loanDate).toLocaleDateString() : '';
+                worksheet.getCell(13 + i, 8).value = p.dueDate ? new Date(p.dueDate).toLocaleDateString() : '';
+                worksheet.getCell(13 + i, 9).value = p.status;
             });
 
             worksheet.columns.forEach(col => { col.width = 18; });
