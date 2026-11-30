@@ -630,7 +630,7 @@ const downloadCollectionReceiptPdf = async (req, res) => {
         };
 
         doc.font('Helvetica-Bold').fontSize(7).fillColor('#000')
-            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH', MG, y, { width: CW, align: 'center' });
         y += 9;
 
         doc.font('Helvetica').fontSize(6).fillColor('#000')
@@ -766,7 +766,7 @@ const getCollectionPrintData = async (req, res) => {
         });
 
         const lines = [
-            { type: 0, content: "VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE", bold: 1, align: 1, format: 2 },
+            { type: 0, content: "VELLAP KHADIMUL ISLAM JAMA-ATH", bold: 1, align: 1, format: 2 },
             { type: 0, content: "(VKJ)", bold: 1, align: 1, format: 0 },
             { type: 0, content: "Vellap, Thrikkaripur,", bold: 0, align: 1, format: 0 },
             { type: 0, content: "Kerala 670307 | Ph: +91 9567234112", bold: 0, align: 1, format: 0 },

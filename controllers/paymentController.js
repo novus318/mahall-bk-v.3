@@ -749,7 +749,7 @@ export const downloadPaymentPdf = async (req, res) => {
         const isCompleted = payment.status === 'COMPLETED';
 
         doc.font('Helvetica-Bold').fontSize(16).fillColor('#000')
-            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH', MG, y, { width: CW, align: 'center' });
         y += 22;
 
         doc.font('Helvetica').fontSize(9).fillColor('#555')

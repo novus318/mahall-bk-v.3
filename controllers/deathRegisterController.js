@@ -68,7 +68,7 @@ export const downloadDeathRegisterPdf = async (req, res) => {
         let y = MG;
 
         doc.font('Helvetica-Bold').fontSize(18).fillColor('#000')
-            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH', MG, y, { width: CW, align: 'center' });
         y += 22;
 
         doc.font('Helvetica-Bold').fontSize(11).fillColor('#000')
