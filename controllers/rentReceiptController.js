@@ -120,7 +120,7 @@ export const downloadRentReceiptPdf = async (req, res) => {
         };
 
         doc.font('Helvetica-Bold').fontSize(7).fillColor('#000')
-            .text('VELLAP KHADIMUL ISLAM JAMA-ATH COMMITTEE', MG, y, { width: CW, align: 'center' });
+            .text('VELLAP KHADIMUL ISLAM JAMA-ATH', MG, y, { width: CW, align: 'center' });
         y += 9;
 
         doc.font('Helvetica').fontSize(6).fillColor('#000')
